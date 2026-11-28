@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 import copy
+import logging
 import json
-import math
 import os
 from .parser import parse_osu
 from .io import get_val, set_val
@@ -43,8 +43,8 @@ def load_recipes(recipes_path: str) -> dict:
                 for k, v in data.items():
                     if isinstance(v, dict) and isinstance(v.get("steps"), list):
                         recipes[str(k)] = v
-        except Exception:
-            pass
+        except (OSError, ValueError) as e:
+            logging.getLogger(__name__).warning("Не удалось прочитать рецепты %s: %s", recipes_path, e)
     return recipes
 
 
@@ -91,42 +91,24 @@ def extract_timing_summary(text: str) -> dict:
     }
 
 
-def playable_checklist(objs: list) -> list:
-    checks = []
-    pts_objs = [o for o in objs if o.get("kind") != "spinner"]
-    if not pts_objs:
+def playable_checklist(objs: list, text: str = "") -> list:
+    """Чек-лист для пайплайна. Вся логика — в core.playability, здесь только перевод в формат чек-листа."""
+    from .playability import analyse
+    from .io import get_val
+    tp, sm, cs = [], 1.4, 4.0
+    if text:
+        info = parse_osu(text)
+        tp, sm = info.get("tp", []), info.get("sm", 1.4)
+        cs = float(get_val(text, "CircleSize") or 4)
+    pts = [o for o in objs if o.get("kind") != "spinner"]
+    if not pts:
         return [{"level": "warn", "t": 0, "msg": "Нет активных нот или слайдеров"}]
+    res = analyse(objs, tp, sm, cs)
+    if not res["issues"]:
+        return [{"level": "ok", "t": int(pts[0].get("t", 0)),
+                 "msg": "Чеклист пройден: явных проблем границ, интервалов и скоплений нет"}]
+    return [{"level": i["level"], "t": int(i["t"]), "msg": i["msg"]} for i in res["issues"]]
 
-    out_of_bounds = 0
-    overlaps = 0
-    extreme_jumps = 0
-
-    for o in pts_objs:
-        xs = [float(o["x"])]
-        ys = [float(o["y"])]
-        if o.get("kind") == "slider" and o.get("pts"):
-            xs.extend(float(p[0]) for p in o["pts"])
-            ys.extend(float(p[1]) for p in o["pts"])
-        if min(xs) < -8 or max(xs) > 520 or min(ys) < -8 or max(ys) > 392:
-            out_of_bounds += 1
-
-    for a, b in zip(pts_objs, pts_objs[1:]):
-        dt = float(b.get("t", 0)) - float(a.get("t", 0))
-        dist = math.hypot(float(b["x"]) - float(a["x"]), float(b["y"]) - float(a["y"]))
-        if abs(dt) < 12.0 and dist < 8.0:
-            overlaps += 1
-        if dist > 260.0 and max(1.0, dt) < 200.0:
-            extreme_jumps += 1
-
-    if out_of_bounds > 0:
-        checks.append({"level": "err", "t": int(pts_objs[0].get("t", 0)), "msg": f"Выход за базовое поле 512×384: {out_of_bounds} об."})
-    if overlaps > 0:
-        checks.append({"level": "warn", "t": int(pts_objs[0].get("t", 0)), "msg": f"Возможные наложения близких нот: {overlaps}"})
-    if extreme_jumps > 0:
-        checks.append({"level": "warn", "t": int(pts_objs[0].get("t", 0)), "msg": f"Резкие дальние скачки: {extreme_jumps}"})
-    if not checks:
-        checks.append({"level": "ok", "t": int(pts_objs[0].get("t", 0)), "msg": "Чеклист пройден: явных проблем границ и наложений нет"})
-    return checks
 
 
 def format_diff_report(source_name: str, stats: dict) -> str:
@@ -218,7 +200,7 @@ def run_pipeline_on_osu(
             stats["new_ai"] = ai_likeness_score(objs) if len(objs) >= 10 else 0
             stats["steps_run"].append("humanize")
         elif step == "lint_check":
-            stats["checklist"] = playable_checklist(objs)
+            stats["checklist"] = playable_checklist(objs, cur_text)
             stats["steps_run"].append("lint_check")
         elif step == "tags":
             if tag_suffix:
@@ -231,7 +213,7 @@ def run_pipeline_on_osu(
     if not applied_cube:
         stats["new_ai"] = ai_likeness_score(objs) if len(objs) >= 10 else 0
     if not stats["checklist"]:
-        stats["checklist"] = playable_checklist(objs)
+        stats["checklist"] = playable_checklist(objs, cur_text)
 
     return cur_text, stats, orig_objs, objs
 

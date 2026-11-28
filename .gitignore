@@ -16,3 +16,11 @@ __pycache__/
 4_ready_osz/
 utils/settings.json
 utils/studio.log
+
+# Данные пользователя и локальные плагины (создаются при запуске, в репозиторий не входят)
+utils/
+plugins/
+*.sqlite
+skins_library/
+lazer_export/
+journal/

@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
 """Виджеты интерфейса на Qt: карточки, кнопки, тумблеры, слайдеры, лог и игровое поле."""
 from PySide6.QtCore import Qt, QPointF, QRectF, Signal
-from PySide6.QtGui import QColor, QPainter, QPen, QTextCharFormat, QTextCursor
+from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QTextCharFormat, QTextCursor
+from PySide6.QtWidgets import QGraphicsDropShadowEffect
 from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QProgressBar,
                                QPushButton, QScrollArea, QSizePolicy, QTextEdit, QVBoxLayout, QWidget)
-from .theme import (BG, SURFACE, SURFACE_2, SURFACE_3, BORDER, BORDER_HI, TEXT, TEXT_2, TEXT_3,
-                    PINK, PINK_DIM, BLUE, GREEN, AMBER, RED, PLAYFIELD, font, mono_font)
+from .theme import (SURFACE_3, BORDER, TEXT, TEXT_2, TEXT_3,
+                    PINK, BLUE, GREEN, AMBER, RED, PLAYFIELD, font, mono_font)
 
 
 def make_pen(color, width=1.0, dash=False, round_cap=False):
@@ -17,6 +18,18 @@ def make_pen(color, width=1.0, dash=False, round_cap=False):
     if round_cap:
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
     return pen
+
+
+def playfield_transform(w, h):
+    """Преобразование координат поля 512×384 в пиксели виджета w×h. None, если виджет слишком мал."""
+    fit = fit_playfield(w, h)
+    if fit is None:
+        return None
+    scale, ox, oy = fit
+
+    def to_scr(px, py):
+        return ox + px * scale, oy + py * scale
+    return scale, to_scr
 
 
 def hline():
@@ -61,6 +74,11 @@ class Card(QFrame):
     def __init__(self, title=None, subtitle=None, pad=18, parent=None):
         super().__init__(parent)
         self.setObjectName("card")
+        shadow = QGraphicsDropShadowEffect(self)
+        shadow.setBlurRadius(28)
+        shadow.setOffset(0, 6)
+        shadow.setColor(QColor(0, 0, 0, 110))
+        self.setGraphicsEffect(shadow)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
@@ -98,6 +116,12 @@ def page_header(layout, title, subtitle=""):
 
 
 # ── Кнопка-пилюля ─────────────────────────────────────────────────────
+def _bind_command(button, command):
+    """Единая привязка: нажатие вызывает command() без аргументов Qt (checked и т.п.)."""
+    if command is not None:
+        button.clicked.connect(lambda *_: command())
+
+
 class Button(QPushButton):
     def __init__(self, text, command=None, variant="ghost", parent=None):
         super().__init__(text, parent)
@@ -105,12 +129,7 @@ class Button(QPushButton):
         self.setFont(font(10, True))
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMinimumHeight(34)
-        self._command = command
-        self.clicked.connect(self._fire)
-
-    def _fire(self, *_):
-        if self._command:
-            self._command()
+        _bind_command(self, command)
 
     def set_enabled(self, on):
         self.setEnabled(bool(on))
@@ -127,12 +146,7 @@ class Chip(QPushButton):
         self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         if bg:
             self.setStyleSheet(f"background: {bg}; color: {fg or TEXT};")
-        self._command = command
-        self.clicked.connect(self._fire)
-
-    def _fire(self, *_):
-        if self._command:
-            self._command()
+        _bind_command(self, command)
 
 
 # ── Тумблер ───────────────────────────────────────────────────────────
@@ -334,7 +348,18 @@ class JobBar(QWidget):
         row.addWidget(self.bar, 1)
         row.addWidget(self.label)
         row.addWidget(self.btn)
+        self._bound = None
         self.setVisible(False)
+
+    def bind(self, job):
+        """Привязывает отмену к текущей задаче. Прошлая задача отвязывается, сигналы не копятся."""
+        if self._bound is not None:
+            try:
+                self.cancel_requested.disconnect(self._bound)
+            except (RuntimeError, TypeError):
+                pass
+        self._bound = job.cancel
+        self.cancel_requested.connect(self._bound)
 
     def start(self, total, text="Запуск…"):
         self.bar.setRange(0, max(1, total))
@@ -394,12 +419,37 @@ class Playfield(QWidget):
 
 
 # ── Прокручиваемая страница ───────────────────────────────────────────
-def scroll_page():
-    """Возвращает (scroll, layout): scroll — окно страницы, layout — куда добавляются блоки."""
+class Backdrop(QWidget):
+    """Страница с фоном-картинкой: фон растягивается на всю область, содержимое рисуется поверх."""
+
+    def __init__(self, image_path):
+        super().__init__()
+        self.setObjectName("page")
+        self._pixmap = QPixmap(str(image_path))
+
+    def paintEvent(self, _):
+        if self._pixmap.isNull():
+            return
+        p = QPainter(self)
+        scaled = self._pixmap.scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                                     Qt.TransformationMode.SmoothTransformation)
+        x = (self.width() - scaled.width()) // 2
+        y = (self.height() - scaled.height()) // 2
+        p.drawPixmap(x, y, scaled)
+        p.end()
+
+
+def scroll_page(backdrop=None):
+    """Возвращает (scroll, layout): scroll — окно страницы, layout — куда добавляются блоки.
+
+    backdrop — имя фона из ui/assets/bg (например, "tracks"). Без имени страница обычная.
+    """
+    from .icons import background_path
     scroll = QScrollArea()
     scroll.setWidgetResizable(True)
     scroll.setFrameShape(QFrame.Shape.NoFrame)
-    inner = QWidget()
+    path = background_path(backdrop) if backdrop else None
+    inner = Backdrop(path) if path else QWidget()
     inner.setObjectName("page")
     lay = QVBoxLayout(inner)
     lay.setContentsMargins(30, 26, 30, 26)

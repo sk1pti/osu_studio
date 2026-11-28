@@ -4,11 +4,11 @@ from pathlib import Path
 
 import sys
 
-APP_VERSION = "0.3.0"
+APP_VERSION = "4.9.1"
 UPDATE_MANIFEST_URL = "https://github.com/sk1pti/osu_studio/releases/latest/download/latest.json"
 
 def _code_dir():
-    """Папка с ресурсами программы (presets.json). В .exe — рядом с распакованным кодом."""
+    """Папка с ресурсами программы. В .exe — рядом с распакованным кодом."""
     if getattr(sys, "frozen", False):
         return Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent))
     return Path(__file__).resolve().parent.parent
@@ -53,21 +53,6 @@ LADDERS = {
     6: ["Normal", "Hard", "Light Insane", "Insane", "Extra", "Extreme"],
 }
 
-_DEFAULT_PRESETS = {
-    "Desperation": {"mapper": "-1", "cfg": "2.8", "temp": "0.88", "year": "2023", "desc": "jump aim, sharp angles"},
-    "Ranked": {"mapper": "-1", "cfg": "2.1", "temp": "0.82", "year": "2023", "desc": "clean, structured, geometric"},
-}
-
-def load_presets():
-    p = PROJECT_ROOT / "presets.json"
-    if p.is_file():
-        try:
-            data = json.loads(p.read_text(encoding="utf-8"))
-            if data: return data
-        except (OSError, ValueError): pass
-    return dict(_DEFAULT_PRESETS)
-
-PRESETS = load_presets()
 
 def ensure_dirs():
     for d in (D_IN, D_REF, D_WIP, D_OUT, D_UTIL, D_HISTORY):
@@ -84,3 +69,11 @@ def save_settings(data):
         SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
         SETTINGS_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     except OSError: pass
+
+
+def update_setting(key, value):
+    """Сохраняет одну настройку, не трогая остальные."""
+    data = load_settings()
+    data[key] = value
+    save_settings(data)
+

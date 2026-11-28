@@ -1,19 +1,42 @@
 # -*- coding: utf-8 -*-
 import copy, math, random
 from .parser import parse_osu, serialize_obj
-from ..config import *
+from ..config import (FIELD_MARGIN_PX, MICRO_SLIDER_MAX_PX, STREAM_GAP_MS, SPIRAL_MIN_PTS,
+                      SPIRAL_TOLERANCE, REPEAT_MIN_COUNT, GAP_NC_MS, GAP_NC_MID_MS,
+                      NC_COMBO_CHAIN, NC_HARD_LIMIT)
 
 DEFAULT_OPTS = {"fix_micro_sliders": True, "smooth_streams": True, "break_collinear": True, "break_spirals": True, "break_repeats": True, "fix_overlaps": True, "fix_edges": True, "smart_nc": True, "strength": 0.75, "organic_jitter": 2.0, "seed": 42}
 
 def _clamp(x, y, m=FIELD_MARGIN_PX): return max(m, min(512 - m, x)), max(m, min(384 - m, y))
+def _fit_shift(vals, lo, hi):
+    """Сдвиг, который возвращает все значения в [lo, hi]. Если отрезок шире поля — центрирует."""
+    mn, mx = min(vals), max(vals)
+    if mx - mn > hi - lo:
+        return (lo + hi) / 2 - (mn + mx) / 2
+    if mn < lo:
+        return lo - mn
+    if mx > hi:
+        return hi - mx
+    return 0.0
+
+
 def _move(o, nx, ny):
-    nx, ny = _clamp(nx, ny); dx, dy = nx - o["x"], ny - o["y"]
+    """Двигает объект. Слайдер сдвигается целиком, и вся его кривая остаётся внутри поля."""
+    nx, ny = _clamp(nx, ny)
+    dx, dy = nx - o["x"], ny - o["y"]
     if abs(dx) < 0.1 and abs(dy) < 0.1: return
-    o["x"], o["y"] = int(round(nx)), int(round(ny))
     if o["kind"] == "slider":
-        o["pts"] = [(int(round(px + dx)), int(round(py + dy))) for px, py in o["pts"]]
+        pts = [(px + dx, py + dy) for px, py in o["pts"]]
+        m = FIELD_MARGIN_PX
+        fx = _fit_shift([p[0] for p in pts], m, 512 - m)
+        fy = _fit_shift([p[1] for p in pts], m, 384 - m)
+        pts = [(px + fx, py + fy) for px, py in pts]
+        o["pts"] = [(int(round(px)), int(round(py))) for px, py in pts]
+        o["x"], o["y"] = o["pts"][0]
         o["ex"], o["ey"] = (o["pts"][-1] if o["slides"] % 2 == 1 else o["pts"][0])
-    else: o["ex"], o["ey"] = o["x"], o["y"]
+    else:
+        o["x"], o["y"] = int(round(nx)), int(round(ny))
+        o["ex"], o["ey"] = o["x"], o["y"]
 
 def ai_likeness_score(objs):
     if len(objs) < 10: return 0
@@ -39,8 +62,20 @@ def ai_likeness_score(objs):
     points += 30
     return int((score / max(1, points)) * 100)
 
+def _normalize_opts(opts):
+    """Приводит опции к допустимым значениям. Некорректный ввод не должен менять карту тихо и неожиданно."""
+    o = {**DEFAULT_OPTS, **(opts or {})}
+    o["strength"] = min(1.0, max(0.0, float(o["strength"])))
+    o["organic_jitter"] = min(5.0, max(0.0, float(o["organic_jitter"])))
+    try:
+        o["seed"] = int(o["seed"])
+    except (TypeError, ValueError):
+        o["seed"] = DEFAULT_OPTS["seed"]
+    return o
+
+
 def humanize_osu_text(text, opts=None):
-    opts = {**DEFAULT_OPTS, **(opts or {})}
+    opts = _normalize_opts(opts)
     rng = random.Random(opts["seed"])
     info = parse_osu(text); orig = copy.deepcopy(info["objs"]); objs = info["objs"]
     stats = {k: 0 for k in ("total", "micro_sliders", "stream_spacing", "collinear", "spirals", "repeats", "overlaps", "edges", "nc_fixed", "jittered", "orig_ai", "new_ai")}
@@ -122,9 +157,11 @@ def humanize_osu_text(text, opts=None):
             if i > 0 and math.hypot(o["x"] - objs[i - 1]["ex"], o["y"] - objs[i - 1]["ey"]) < 6: continue
             jx, jy = rng.uniform(-jit, jit), rng.uniform(-jit, jit)
             if abs(jx) >= 0.6 or abs(jy) >= 0.6:
+                before = (o["x"], o["y"])
                 _move(o, o["x"] + jx, o["y"] + jy)
-                if not o["modified"]: o["modified"] = True; o["reasons"].append("Jitter")
-                stats["jittered"] += 1
+                if (o["x"], o["y"]) != before:     # считаем только реальные перемещения
+                    if not o["modified"]: o["modified"] = True; o["reasons"].append("Jitter")
+                    stats["jittered"] += 1
 
     if opts["fix_edges"]:
         for o in objs:

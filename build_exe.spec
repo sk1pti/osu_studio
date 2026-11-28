@@ -6,7 +6,7 @@ a = Analysis(
     ["run_studio.py"],
     pathex=["."],
     binaries=[],
-    datas=[],
+    datas=[("studio_pro/ui/assets", "studio_pro/ui/assets")],
     hiddenimports=[],
     hookspath=[],
     runtime_hooks=[],
@@ -27,7 +27,7 @@ exe = EXE(
     runtime_tmpdir=None,
     console=False,      # без чёрного окна консоли
     disable_windowed_traceback=False,
-    icon=None,
+    icon="studio_pro/ui/assets/app.ico",
 )
 
 coll = COLLECT(

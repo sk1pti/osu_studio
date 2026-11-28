@@ -1,39 +1,41 @@
 # -*- coding: utf-8 -*-
 import os, zipfile
 from pathlib import Path
-from .io import read_text, write_text, safe_name, set_val, set_background, get_val, map_section, set_colours
-from .parser import shift_hit, shift_timing, shift_event
+from .io import read_text, safe_name, set_val, set_background, get_val
 
-def apply_tune(text, params, offset_ms, hitsounds=False, colours=False):
-    for short, full in (("CS", "CircleSize"), ("AR", "ApproachRate"), ("OD", "OverallDifficulty"), ("HP", "HPDrainRate")):
-        if short in params: text = set_val(text, full, "%g" % params[short], "Difficulty")
-    if offset_ms:
-        text = map_section(text, "HitObjects", lambda l: shift_hit(l, offset_ms))
-        text = map_section(text, "TimingPoints", lambda l: shift_timing(l, offset_ms))
-        text = map_section(text, "Events", lambda l: shift_event(l, offset_ms))
-    if hitsounds:
-        def add_hs(l):
-            p = l.split(",")
-            if len(p) > 4 and (int(p[3]) & 1 or int(p[3]) & 2):
-                p[4] = "2"
-            return ",".join(p)
-        text = map_section(text, "HitObjects", add_hs)
-    if colours: text = set_colours(text)
+METADATA_KEYS = ("Title", "TitleUnicode", "Artist", "ArtistUnicode", "Creator", "Source", "Tags")
+
+
+def clean_metadata(meta):
+    """Очищает значения: убирает переводы строк и пробелы по краям. Пустые поля не попадают в карту."""
+    out = {}
+    for key in METADATA_KEYS:
+        value = " ".join(str((meta or {}).get(key, "") or "").split())
+        if value:
+            out[key] = value
+    return out
+
+
+def apply_metadata(text, meta):
+    """Пишет поля метаданных в [Metadata]. Пустые поля не трогает: остаётся как было."""
+    for key, value in clean_metadata(meta).items():
+        text = set_val(text, key, value, "Metadata")
     return text
 
-def tune_file(path, params, offset_ms, dest_dir, hitsounds=False, colours=False):
-    text = apply_tune(read_text(path), params, offset_ms, hitsounds, colours)
-    dest = Path(dest_dir) / (Path(path).stem + "_tuned.osu")
-    write_text(dest, text)
-    return dest
 
-def build_osz(files, audio, bg, name, auto, dp, lad, out_dir):
+def build_osz(files, audio, bg, name, auto, dp, lad, out_dir, meta=None, versions=None):
     if not files or not Path(audio).is_file(): raise ValueError("Нет файлов или аудио")
     name = safe_name(name)
     if auto and len(files) not in lad:
         raise ValueError("Авто-лестница поддерживает от 1 до %d дифов, а выбрано %d. "
                          "Отключи авто-лестницу или уменьши количество." % (max(lad), len(files)))
     names = lad.get(len(files)) if auto else None
+    if versions:
+        versions = [str(v).strip() for v in versions if str(v).strip()]
+        if versions and len(versions) != len(files):
+            raise ValueError("Названий дифов %d, а файлов %d: должно совпадать" % (len(versions), len(files)))
+        names = versions or names
+    os.makedirs(out_dir, exist_ok=True)   # папку могли удалить после запуска программы
     out_path = Path(out_dir) / (name + ".osz")
     used = set()
     with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED) as z:
@@ -42,11 +44,14 @@ def build_osz(files, audio, bg, name, auto, dp, lad, out_dir):
         for i, p in enumerate(files):
             t = read_text(p); t = set_val(t, "AudioFilename", os.path.basename(audio), "General", " ")
             if bg: t = set_background(t, os.path.basename(bg))
+            t = apply_metadata(t, meta)
             if names:
-                ver = names[i]; cs, ar, od, hp = dp[ver]
+                ver = names[i]
+                if ver in dp:   # параметры сложности — только для названий из лестницы
+                    cs, ar, od, hp = dp[ver]
+                    t = set_val(t, "CircleSize", cs, "Difficulty"); t = set_val(t, "ApproachRate", ar, "Difficulty")
+                    t = set_val(t, "OverallDifficulty", od, "Difficulty"); t = set_val(t, "HPDrainRate", hp, "Difficulty")
                 t = set_val(t, "Version", ver, "Metadata")
-                t = set_val(t, "CircleSize", cs, "Difficulty"); t = set_val(t, "ApproachRate", ar, "Difficulty")
-                t = set_val(t, "OverallDifficulty", od, "Difficulty"); t = set_val(t, "HPDrainRate", hp, "Difficulty")
             ver = get_val(t, "Version") or "Diff%d" % (i + 1)
             if ver in used: ver = "%s %d" % (ver, i + 1); t = set_val(t, "Version", ver, "Metadata")
             used.add(ver)

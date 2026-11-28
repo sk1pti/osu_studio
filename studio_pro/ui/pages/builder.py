@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 import os
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QFileDialog, QHBoxLayout, QListWidget, QMessageBox, QVBoxLayout
+from PySide6.QtWidgets import QFileDialog, QGridLayout, QHBoxLayout, QListWidget, QMessageBox, QVBoxLayout
 
 from ...config import D_IN, D_OUT, D_WIP, DIFF_PARAMS, LADDERS, load_settings
-from ...core.builder import build_osz
+from ...core.builder import METADATA_KEYS, build_osz
+from ..theme import TEXT_3
 from ..widgets import Card, Field, Button, Toggle, Log, page_header, caption, scroll_page
 
 
@@ -17,6 +17,8 @@ class Page:
         self.f_audio = Field(s.get("build_audio", ""))
         self.f_bg = Field(s.get("build_bg", ""))
         self.f_name = Field(s.get("build_name", ""))
+        self.meta = {k: Field(s.get("build_meta", {}).get(k, "")) for k in METADATA_KEYS}
+        self.f_versions = Field(s.get("build_versions", ""))
         self._build()
 
     def _build(self):
@@ -56,6 +58,22 @@ class Page:
         body.addSpacing(10)
         body.addWidget(self.auto)
         body.addStretch(1)
+
+        meta = Card("Метаданные", "пустое поле — оставить как в карте")
+        self.box.addWidget(meta)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(6)
+        labels = {"Title": "Название", "TitleUnicode": "Название (Unicode)", "Artist": "Исполнитель",
+                  "ArtistUnicode": "Исполнитель (Unicode)", "Creator": "Маппер", "Source": "Источник",
+                  "Tags": "Теги (через пробел)"}
+        for i, key in enumerate(METADATA_KEYS):
+            grid.addWidget(caption(labels[key]), (i // 2) * 2, i % 2)
+            grid.addWidget(self.meta[key], (i // 2) * 2 + 1, i % 2)
+        meta.body.addLayout(grid)
+        meta.body.addWidget(caption("Названия дифов по порядку, через запятую (необязательно). "
+                                    "Без них имена берутся из карт или авто-лестницы.", TEXT_3, 9))
+        meta.body.addWidget(self.f_versions)
 
         actions = QHBoxLayout()
         actions.addStretch(1)
@@ -114,13 +132,21 @@ class Page:
     # ── Сборка ────────────────────────────────────────────────────────
     def action_build(self):
         try:
+            versions = [v for v in self.f_versions.text().split(",")] if self.f_versions.text().strip() else None
             out = build_osz(self.app.build_files, self.f_audio.text(), self.f_bg.text(), self.f_name.text(),
-                            self.auto.isChecked(), DIFF_PARAMS, LADDERS, D_OUT)
+                            self.auto.isChecked(), DIFF_PARAMS, LADDERS, D_OUT,
+                            meta=self.meta_values(), versions=versions)
+            from ...core.edit_journal import record as journal_record
+            journal_record(self.f_name.text().strip() or "набор", "сборка .osz", os.path.basename(str(out)))
             self.build_log.add(f"Собрано: {out}", "ok")
             self.app.notify(f"Сет собран: {os.path.basename(str(out))}", "ok")
         except Exception as e:
             QMessageBox.critical(self.app, "Ошибка", str(e))
 
+    def meta_values(self):
+        return {k: f.text() for k, f in self.meta.items()}
+
     def prefs(self):
         return {"build_audio": self.f_audio.text(), "build_bg": self.f_bg.text(),
-                "build_name": self.f_name.text()}
+                "build_name": self.f_name.text(), "build_meta": self.meta_values(),
+                "build_versions": self.f_versions.text()}

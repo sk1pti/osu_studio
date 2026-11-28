@@ -53,22 +53,3 @@ def parse_osu(text):
     return info
 
 def fmt_t(ms): return "%02d:%02d:%03d" % (int(ms) // 60000, (int(ms) // 1000) % 60, int(ms) % 1000)
-def shift_hit(line, off):
-    p = line.split(",")
-    try:
-        if len(p) >= 4 and p[2].lstrip("-").isdigit():
-            p[2] = str(int(p[2]) + off)
-            if p[3].isdigit() and (int(p[3]) & 8) and len(p) > 5 and p[5].lstrip("-").isdigit(): p[5] = str(int(p[5]) + off)
-    except ValueError: pass
-    return ",".join(p)
-def shift_timing(line, off):
-    p = line.split(",")
-    try: p[0] = str(int(round(float(p[0]))) + off)
-    except ValueError: pass
-    return ",".join(p)
-def shift_event(line, off):
-    p = line.split(",")
-    try:
-        if p[0] == "2" and len(p) >= 3: p[1], p[2] = str(int(p[1]) + off), str(int(p[2]) + off)
-    except ValueError: pass
-    return ",".join(p)

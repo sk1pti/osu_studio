@@ -25,7 +25,7 @@ def write_text(path, text, backup=True):
         f.write(text.replace("\n", "\r\n"))
 
 def get_val(text, key):
-    m = re.search(r"^" + re.escape(key) + r"\s*:\s*(.*)$", text, re.M)
+    m = re.search(r"^" + re.escape(key) + r"[ \t]*:[ \t]*(.*)$", text, re.M)
     return m.group(1).strip() if m else ""
 
 def set_val(text, key, value, section, sep=""):
@@ -35,16 +35,6 @@ def set_val(text, key, value, section, sep=""):
     pat_sec = re.compile(r"(^\[" + re.escape(section) + r"\]\n)", re.M)
     if not pat_sec.search(text): return text
     return pat_sec.sub(lambda m: m.group(1) + line + "\n", text, count=1)
-
-def map_section(text, section, fn):
-    out, cur = [], None
-    for line in text.split("\n"):
-        s = line.strip()
-        if s.startswith("[") and s.endswith("]"):
-            cur = s[1:-1]; out.append(line)
-        elif cur == section and s and not s.startswith("//"): out.append(fn(line))
-        else: out.append(line)
-    return "\n".join(out)
 
 def set_background(text, bg_name):
     out, in_ev, inserted = [], False, False
@@ -60,8 +50,3 @@ def set_background(text, bg_name):
     if not inserted:
         res = re.sub(r"(^\[Events\]\n)", lambda m: m.group(1) + '//Background\n0,0,"%s",0,0\n' % bg_name, res, count=1, flags=re.M)
     return res
-
-def set_colours(text):
-    colours = "[Colours]\nCombo1 : 255,102,170\nCombo2 : 68,170,221\nCombo3 : 102,204,102\nCombo4 : 255,170,68\n\n"
-    if "[Colours]" in text: return re.sub(r"\[Colours\].*?(?=\n\[|\Z)", colours, text, flags=re.S)
-    return text + "\n" + colours

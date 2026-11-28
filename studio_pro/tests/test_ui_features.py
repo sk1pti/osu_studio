@@ -210,7 +210,7 @@ def test_humanize_prefs_roundtrip(window):
     saved = page.prefs()["hum_prefs"]
     page.vars["micro"].setChecked(True)
     page.h_seed.setText("1")
-    page._restore(saved)
+    page.apply_settings(saved)
     assert page.vars["micro"].isChecked() is False
     assert page.h_seed.text() == "1234"
 
@@ -227,7 +227,7 @@ def test_cube_prefs_roundtrip(window):
     page.v_seed.setText("999")
     saved = page.prefs()["cube_prefs"]
     page.v_seed.setText("1")
-    page._restore(saved)
+    page.apply_settings(saved)
     assert page.v_seed.text() == "999"
 
 

@@ -1,3 +1,4 @@
+import logging
 # -*- coding: utf-8 -*-
 import copy
 import math
@@ -399,7 +400,7 @@ def cubify_osu_text(
             else:
                 stats["new_cs"] = cs_val
     except ValueError:
-        pass
+        logging.getLogger(__name__).info("CircleSize не распознан: авто-подстройка CS пропущена")
 
     if tag_version:
         ver = get_val(res_text, "Version")

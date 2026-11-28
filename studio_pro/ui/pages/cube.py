@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
 import os
 import zipfile
+from bisect import bisect_left, bisect_right
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainterPath
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QListWidget,
-                               QMessageBox, QVBoxLayout)
+from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QLabel, QListWidget,
+                               QMessageBox)
 
 from ...config import D_IN, D_OUT, D_WIP, load_settings
 from ...core.cube import (CUBE_PRESETS, CUBE_MIN_X, CUBE_MAX_X, CUBE_MIN_Y, CUBE_MAX_Y,
@@ -14,23 +15,13 @@ from ...core.pipeline import (load_recipes, save_recipes, run_pipeline_on_osu,
                               compare_diffs_summary, format_diff_report)
 from ...core.humanizer import ai_likeness_score
 from ...core.io import read_text, write_text
+from ...core.archive import decode_osu_bytes, map_osz
 from ...core.parser import parse_osu, fmt_t
 from ...utils.fs import open_dir
-from ..theme import (SURFACE_2, BORDER, BORDER_HI, TEXT, TEXT_2, TEXT_3, PINK, BLUE, GREEN, AMBER,
-                     PINK_DIM, SURFACE, font)
+from ..theme import (SURFACE_2, BORDER, TEXT_2, TEXT_3, PINK, BLUE, GREEN, AMBER, PINK_DIM, font)
 from ..widgets import (Card, Field, Button, Toggle, Slider, Log, Playfield, JobBar, page_header, caption,
-                       fit_playfield, make_pen, hline, save_png, scroll_page)
+                       playfield_transform, make_pen, hline, save_png, scroll_page)
 from ..worker import Job
-
-
-def _decode_osu_bytes(raw: bytes) -> str:
-    for enc in ("utf-8-sig", "cp1251", "cp1252"):
-        try:
-            txt = raw.decode(enc)
-            return txt.replace("\r\n", "\n").replace("\r", "\n")
-        except UnicodeDecodeError:
-            continue
-    return raw.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
 
 
 def _set_combo(cb: QComboBox, text: str):
@@ -69,12 +60,26 @@ class Page:
         self._play_timer = QTimer()
         self._play_timer.timeout.connect(self._tick_play)
         self._issue_times = []
+        self._times_key = None
+        self._times = []
+        self._heat_key = None
+        self._heat = None
         self._build()
 
     def _build(self):
         page_header(self.box, "Лвл-Куб (1:1) & Конвейер",
                     "Челлендж-моды, тепловая карта, A/B сравнение seed, отчёты до/после и пакетная обработка")
 
+        self._build_top()
+        mid = QHBoxLayout()
+        mid.setSpacing(16)
+        self.box.addLayout(mid, 1)
+
+        self._build_left(mid)
+        self._build_right(mid)
+        self.apply_settings(load_settings().get("cube_prefs") or {})
+
+    def _build_top(self):
         # ── Входной файл, рецепт и быстрые действия ──
         top = Card("Входной файл и конвейер", "один .osu, .osz пак или папка с картами")
         self.box.addWidget(top)
@@ -140,10 +145,8 @@ class Page:
         self.jobbar = JobBar()
         self.box.addWidget(self.jobbar)
 
-        mid = QHBoxLayout()
-        mid.setSpacing(16)
-        self.box.addLayout(mid, 1)
 
+    def _build_left(self, mid):
         # ── Левая колонка: настройки, чеклист, таймкоды и лог ──
         left = Card("Параметры и аудит", "чеклист и лог")
         left.setFixedWidth(365)
@@ -190,6 +193,8 @@ class Page:
         self.cube_log = Log(7)
         body.addWidget(self.cube_log, 1)
 
+
+    def _build_right(self, mid):
         # ── Правая колонка: превью, тепловая карта и таймлайн ──
         pf = Card("Превью 1:1 Куба", "рамка = границы квадрата 384×384")
         mid.addWidget(pf, 1)
@@ -221,7 +226,7 @@ class Page:
         self.timeline = Slider("Таймлайн", 0, 100, 10, BLUE, fmt=fmt_t, value=0)
         self.timeline.changed.connect(lambda *_: self.draw_playfield())
         pf.body.addWidget(self.timeline)
-        self._restore(load_settings().get("cube_prefs") or {})
+
 
     # ── Вспомогательное ───────────────────────────────────────────────
     def _set_checklist(self, text, color):
@@ -380,7 +385,7 @@ class Page:
             try:
                 with zipfile.ZipFile(p, "r") as z:
                     osu_list = [n for n in z.namelist() if n.lower().endswith(".osu")]
-                    self.osz_entries = [(n, _decode_osu_bytes(z.read(n))) for n in osu_list]
+                    self.osz_entries = [(n, decode_osu_bytes(z.read(n))) for n in osu_list]
                     self.cube_log.add(f"Загружен .osz: {os.path.basename(p)}", "info")
                     self.cube_log.add(f"Найдено карт внутри: {len(osu_list)}")
                     for name in osu_list:
@@ -513,47 +518,35 @@ class Page:
                 base_osz = os.path.basename(path)
                 out_osz_name = base_osz[:-4] + "_cube.osz" if base_osz.lower().endswith(".osz") else base_osz + "_cube.osz"
                 dest = os.path.join(str(D_OUT), out_osz_name)
-                processed = 0
-                records = []
                 preview_target = self.cb_osz_diff.currentText()
-                chosen_preview = None
-                first_preview = None
+                records, previews = [], []
+                counter = {"n": 0}
 
-                with zipfile.ZipFile(path, "r") as zin, zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as zout:
-                    for item in zin.infolist():
-                        raw = zin.read(item.filename)
-                        if item.filename.lower().endswith(".osu"):
-                            txt = _decode_osu_bytes(raw)
-                            new_txt, stats, orig, new = run_pipeline_on_osu(
-                                txt, steps=steps, cube_cfg=cfg, seed=seed + processed, tag_suffix="[1:1 Cube]")
-                            out_osu_name = (item.filename[:-4] + " [1x1 Cube].osu"
-                                            if self.v_step_tags.isChecked() else item.filename)
-                            zout.writestr(out_osu_name, new_txt.replace("\n", "\r\n").encode("utf-8"))
-                            processed += 1
-                            rec = dict(stats)
-                            rec["name"] = os.path.basename(item.filename)
-                            records.append(rec)
-                            self.cube_log.add(
-                                f"✓ {rec['name']} → Clamp {rec['clamped']} | Issues {len(rec.get('issues', []))} | AI {rec['orig_ai']}→{rec['new_ai']}",
-                                "ok")
-                            if first_preview is None:
-                                first_preview = (orig, new, stats)
-                            if item.filename == preview_target:
-                                chosen_preview = (orig, new, stats)
-                        else:
-                            zout.writestr(item, raw)
+                def transform(name, text):
+                    new_txt, stats, orig, new = run_pipeline_on_osu(
+                        text, steps=steps, cube_cfg=cfg, seed=seed + counter["n"], tag_suffix="[1:1 Cube]")
+                    counter["n"] += 1
+                    out_name = (name[:-4] + " [1x1 Cube].osu") if self.v_step_tags.isChecked() else name
+                    rec = dict(stats)
+                    rec["name"] = os.path.basename(name)
+                    records.append(rec)
+                    self.cube_log.add(
+                        f"✓ {rec['name']} → Clamp {rec['clamped']} | Issues {len(rec.get('issues', []))} | AI {rec['orig_ai']}→{rec['new_ai']}",
+                        "ok")
+                    previews.append((name, (orig, new, stats)))
+                    return out_name, new_txt, None
 
-                if processed == 0:
+                map_osz(path, dest, transform)
+                if not records:
                     self.app.notify("Внутри .osz не найдено ни одного .osu файла", "warn")
                     return
 
-                active_preview = chosen_preview or first_preview
-                if active_preview:
-                    self.orig_objs, self.new_objs, st = active_preview
-                    self.setup_timeline(self.new_objs or self.orig_objs)
-                    self._populate_issues(st.get("issues", []))
-                    self._update_checklist_ui(st.get("checklist", []))
-                    self.draw_playfield()
+                chosen = next((p for n, p in previews if n == preview_target), previews[0][1])
+                self.orig_objs, self.new_objs, st = chosen
+                self.setup_timeline(self.new_objs or self.orig_objs)
+                self._populate_issues(st.get("issues", []))
+                self._update_checklist_ui(st.get("checklist", []))
+                self.draw_playfield()
 
                 cmp_summary = compare_diffs_summary(records)
                 self.last_report_txt = (
@@ -566,9 +559,9 @@ class Page:
                 self.cube_log.add(
                     f"Кросс-дифф анализ: max Clamp={cmp_summary['max_clamp_diff']} | max Issues={cmp_summary['max_issues_diff']}",
                     "info")
-                self.run_history.append(f"{base_osz} ({processed} дифов, {'+'.join(steps)})")
+                self.run_history.append(f"{base_osz} ({len(records)} дифов, {'+'.join(steps)})")
                 self.cube_log.add(f"История ({len(self.run_history)}): {self.run_history[-1]}", "dim")
-                self.app.notify(f"Готов .osz пак ({processed} карт): {os.path.basename(dest)}", "ok")
+                self.app.notify(f"Готов .osz пак ({len(records)} карт): {os.path.basename(dest)}", "ok")
 
         except Exception as e:
             QMessageBox.critical(self.app, "Ошибка обработки", str(e))
@@ -580,7 +573,7 @@ class Page:
         job.on_log = lambda t: self.cube_log.add(*t)
         job.on_done = self._folder_done
         job.on_fail = self._job_failed
-        self.jobbar.cancel_requested.connect(job.cancel)
+        self.jobbar.bind(job)
         self.jobbar.start(len(targets), "Папка…")
         self._job = job
         job.start()
@@ -630,7 +623,7 @@ class Page:
             self.app.notify(f"Превью сохранено: {os.path.basename(path)}", "ok")
 
     # ── Настройки между запусками ─────────────────────────────────────
-    def _restore(self, p):
+    def apply_settings(self, p):
         if not p:
             return
         steps = p.get("steps", {})
@@ -669,14 +662,27 @@ class Page:
     def draw_playfield(self):
         self.pf.update()
 
-    def _paint_cube(self, p, w, h):
-        fit = fit_playfield(w, h)
-        if fit is None:
-            return
-        scale, ox, oy = fit
+    def _visible(self, objs, lo, hi):
+        """Объекты с t в [lo, hi]. Список отсортирован по времени, поэтому ищем бисекцией."""
+        key = (id(objs), len(objs))
+        if key != self._times_key:
+            self._times = [o.get("t", 0) for o in objs]
+            self._times_key = key
+        return objs[bisect_left(self._times, lo):bisect_right(self._times, hi)]
 
-        def to_scr(px, py):
-            return ox + px * scale, oy + py * scale
+    def _heatmap(self, objs):
+        """Тепловая карта кэшируется: пересчитывается только при смене карты."""
+        key = (id(objs), len(objs))
+        if key != self._heat_key:
+            self._heat = build_heatmap_grid(objs, cols=16, rows=12)
+            self._heat_key = key
+        return self._heat
+
+    def _paint_cube(self, p, w, h):
+        tr = playfield_transform(w, h)
+        if tr is None:
+            return
+        scale, to_scr = tr
 
         x0, y0 = to_scr(0, 0)
         x1, y1 = to_scr(512, 384)
@@ -702,7 +708,7 @@ class Page:
 
         if self.v_show_heat.isChecked() and (self.new_objs or self.orig_objs):
             heat_objs = self.new_objs or self.orig_objs
-            grid = build_heatmap_grid(heat_objs, cols=16, rows=12)
+            grid = self._heatmap(heat_objs)
             cw, ch = 512.0 / 16.0, 384.0 / 12.0
             p.setPen(Qt.PenStyle.NoPen)
             for r_idx, row in enumerate(grid):
@@ -720,7 +726,7 @@ class Page:
         show_sliders = bool(self.v_show_sliders.isChecked())
 
         def draw(objs, ghost=False):
-            vis = [o for o in objs if cur_t - 400 <= o.get("t", 0) <= cur_t + window]
+            vis = self._visible(objs, cur_t - 400, cur_t + window)
             for a, b in zip(vis, vis[1:]):
                 if a.get("kind") == "spinner" or b.get("kind") == "spinner":
                     continue

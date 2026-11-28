@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
 import os
-import zipfile
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor
@@ -10,10 +9,12 @@ from PySide6.QtWidgets import (QFileDialog, QGridLayout, QHBoxLayout, QLabel, QM
 from ...config import D_IN, D_OUT, D_WIP, load_settings
 from ...core.humanizer import humanize_osu_text, ai_likeness_score
 from ...core.io import read_text, write_text
+from ...core.archive import map_osz
+from ...core.history import History
 from ...core.parser import parse_osu, fmt_t
 from ..theme import PINK, BLUE, AMBER, PINK_DIM, TEXT_3, SURFACE_2, BORDER_HI, font
 from ..widgets import (Card, Field, Button, Toggle, Slider, Log, Playfield, JobBar, page_header, caption,
-                       fit_playfield, make_pen, save_png, scroll_page)
+                       make_pen, playfield_transform, save_png, scroll_page)
 from ..worker import Job
 
 TOGGLES = [
@@ -39,31 +40,25 @@ def _humanize_file(path, opts):
         write_text(dest, new_t)
         return dest
     dest = os.path.join(str(D_OUT), name.replace(".osz", "_humanized.osz"))
-    with zipfile.ZipFile(path, "r") as zin, zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as zout:
-        for item in zin.infolist():
-            if item.filename.lower().endswith(".osu"):
-                raw = zin.read(item.filename).decode("utf-8-sig", errors="replace")
-                new_t, _, _, _ = humanize_osu_text(raw, opts)
-                zout.writestr(item.filename, new_t)
-            else:
-                zout.writestr(item, zin.read(item.filename))
+    map_osz(path, dest, lambda n, t: (n, humanize_osu_text(t, opts)[0], None))
     return dest
 
 
 class Page:
     def __init__(self, app):
         self.app = app
-        self.view, self.box = scroll_page()
+        self.view, self.box = scroll_page(backdrop="humanize")
         self.hum_orig_objs, self.hum_new_objs = [], []
-        self.undo_objs = None
+        self.history = History()
         self._job = None
         self._build()
-        self._restore(load_settings().get("hum_prefs") or {})
+        self.apply_settings(load_settings().get("hum_prefs") or {})
 
     # ── Интерфейс ─────────────────────────────────────────────────────
     def _build(self):
         page_header(self.box, "Хуманизатор ИИ",
-                    "Делает карту менее «роботной»: сдвигает ноты, ломает идеальные паттерны и повторы")
+                    "Делает карту менее «роботной»: сдвигает ноты, ломает идеальные паттерны и повторы. "
+                    "Не даёт гарантий — лишь снижает шанс детекта.")
 
         top = Card("Входной файл", ".osu или .osz с нейросетевой картой")
         self.box.addWidget(top)
@@ -72,12 +67,15 @@ class Page:
         row.setSpacing(8)
         row.addWidget(self.h_path, 1)
         row.addWidget(Button("Обзор", self.h_pick_file, "ghost"))
+        row.addWidget(Button("Папка", self.h_open_folder, "ghost"))
         row.addWidget(Button("Пакетная", self.action_batch, "info"))
-        self.btn_undo = Button("Сбросить превью", self.action_undo, "ghost")
+        self.btn_undo = Button("Отменить", self.action_undo, "ghost")
         self.btn_undo.set_enabled(False)
         row.addWidget(self.btn_undo)
+        self.btn_redo = Button("Повторить", self.action_redo, "ghost")
+        self.btn_redo.set_enabled(False)
+        row.addWidget(self.btn_redo)
         row.addWidget(Button("Обработать", self.action_humanize, "primary"))
-        row.addWidget(Button("В 1:1 Куб", lambda: self.app.switch_page("cube"), "success"))
         top.body.addLayout(row)
         self.jobbar = JobBar()
         self.box.addWidget(self.jobbar)
@@ -157,7 +155,18 @@ class Page:
         if p:
             self.load_path(p)
 
+    def h_open_folder(self):
+        p = self.h_path.text().strip()
+        if p and os.path.isfile(p):
+            from ...utils.fs import open_dir
+            open_dir(os.path.dirname(p))
+        else:
+            self.app.notify("Сначала выберите файл", "warn")
+
     def load_path(self, p):
+        self.history.clear()   # новый документ — новая история правок
+        from ...core.recent import remember
+        remember(p)
         self.h_path.setText(p)
         self._clear_changes()
         self.hum_orig_objs, self.hum_new_objs = [], []
@@ -199,8 +208,8 @@ class Page:
         path = self.h_path.text().strip()
         if not os.path.isfile(path):
             return self.app.notify("Сначала выбери файл .osu или .osz", "warn")
-        self.undo_objs = list(self.hum_orig_objs)
-        self.btn_undo.set_enabled(True)
+        self.history.record((list(self.hum_orig_objs), list(self.hum_new_objs)))
+        self._sync_history_buttons()
         self._clear_changes()
         opts = self._get_opts()
         try:
@@ -213,21 +222,18 @@ class Page:
                 self.app.notify(f"Сохранено: {os.path.basename(dest)}", "ok")
             elif path.lower().endswith(".osz"):
                 dest = os.path.join(str(D_OUT), os.path.basename(path).replace(".osz", "_humanized.osz"))
-                first = None
-                with zipfile.ZipFile(path, "r") as zin, zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as zout:
-                    for item in zin.infolist():
-                        raw = zin.read(item.filename)
-                        if item.filename.lower().endswith(".osu"):
-                            txt = raw.decode("utf-8-sig", errors="replace").replace("\r\n", "\n")
-                            new_txt, stats, orig, new = humanize_osu_text(txt, opts)
-                            zout.writestr(item.filename, new_txt.replace("\n", "\r\n").encode("utf-8"))
-                            if first is None:
-                                first = (orig, new, stats)
-                        else:
-                            zout.writestr(item, raw)
+                first = []
+
+                def transform(name, text):
+                    new_text, stats, orig, new = humanize_osu_text(text, opts)
+                    if not first:
+                        first.append((orig, new, stats))
+                    return name, new_text, None
+
+                map_osz(path, dest, transform)
                 if first:
-                    self.hum_orig_objs, self.hum_new_objs = first[0], first[1]
-                    self._show_result(first[2])
+                    self.hum_orig_objs, self.hum_new_objs, st = first[0]
+                    self._show_result(st)
                 self.app.notify(f"Собрано: {os.path.basename(dest)}", "ok")
             else:
                 self.app.notify("Поддерживаются только .osu и .osz", "warn")
@@ -250,7 +256,7 @@ class Page:
         job.on_log = lambda t: self.hum_log.add(*t)
         job.on_done = self._batch_done
         job.on_fail = self._batch_failed
-        self.jobbar.cancel_requested.connect(job.cancel)
+        self.jobbar.bind(job)
         self.jobbar.start(len(files), "Пакет…")
         self._job = job
         job.start()
@@ -293,7 +299,7 @@ class Page:
             self.app.notify(f"Превью сохранено: {os.path.basename(path)}", "ok")
 
     # ── Настройки между запусками ─────────────────────────────────────
-    def _restore(self, p):
+    def apply_settings(self, p):
         if not p:
             return
         toggles = p.get("toggles", {})
@@ -332,28 +338,45 @@ class Page:
             if t is not None:
                 self.timeline.set_value(t)
 
-    def action_undo(self):
-        if self.undo_objs is None:
-            return
-        self.hum_new_objs = []
-        self.hum_orig_objs = self.undo_objs
-        self.btn_undo.set_enabled(False)
+    def _sync_history_buttons(self):
+        self.btn_undo.set_enabled(self.history.can_undo())
+        self.btn_redo.set_enabled(self.history.can_redo())
+
+    def _apply_state(self, state):
+        self.hum_orig_objs, self.hum_new_objs = list(state[0]), list(state[1])
         self._clear_changes()
-        self.lbl_score.setText("AI Score  —")
+        if self.hum_new_objs:
+            self._show_result({"orig_ai": ai_likeness_score(self.hum_orig_objs),
+                               "new_ai": ai_likeness_score(self.hum_new_objs),
+                               "spirals": 0, "repeats": 0, "overlaps": 0, "stream_spacing": 0})
+        else:
+            self.lbl_score.setText(f"AI Score  {ai_likeness_score(self.hum_orig_objs)}" if self.hum_orig_objs else "AI Score  —")
+            self.setup_timeline(self.hum_orig_objs)
         self.draw_playfield()
+
+    def action_undo(self):
+        prev = self.history.undo((list(self.hum_orig_objs), list(self.hum_new_objs)))
+        if prev is None:
+            return
+        self._apply_state(prev)
+        self._sync_history_buttons()
+
+    def action_redo(self):
+        nxt = self.history.redo((list(self.hum_orig_objs), list(self.hum_new_objs)))
+        if nxt is None:
+            return
+        self._apply_state(nxt)
+        self._sync_history_buttons()
 
     # ── Playfield ─────────────────────────────────────────────────────
     def draw_playfield(self):
         self.pf.update()
 
     def _paint_pf(self, p, w, h):
-        fit = fit_playfield(w, h)
-        if fit is None:
+        tr = playfield_transform(w, h)
+        if tr is None:
             return
-        scale, ox, oy = fit
-
-        def to_scr(px, py):
-            return ox + px * scale, oy + py * scale
+        scale, to_scr = tr
 
         x0, y0 = to_scr(0, 0)
         x1, y1 = to_scr(512, 384)

@@ -1,0 +1,90 @@
+:root {
+  --bg: #0b0c10; --sidebar: #101217; --surface: #161a23; --surface2: #1c2130;
+  --border: #232939; --text: #eef1f8; --text2: #a9b1c6; --text3: #6d7592;
+  --pink: #ff5fa2; --pink-hover: #ff7db5; --pink-dim: #9c3c6c; --glow: #2b1226;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0; color: var(--text); background: var(--bg);
+  font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; line-height: 1.55;
+}
+a { color: var(--pink); text-decoration: none; }
+a:hover { color: var(--pink-hover); }
+h1, h2, h3 { line-height: 1.2; margin: 0 0 12px; }
+h2 { font-size: 28px; }
+
+.top {
+  position: sticky; top: 0; z-index: 10; display: flex; align-items: center;
+  justify-content: space-between; padding: 14px 28px; background: var(--sidebar);
+  border-bottom: 1px solid var(--border);
+}
+.brand { font-weight: 700; font-size: 18px; display: flex; align-items: center; gap: 10px; }
+.logo {
+  width: 34px; height: 34px; border-radius: 50%; background: var(--pink); color: var(--bg);
+  display: inline-flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px;
+}
+.pro { color: var(--pink); font-size: 12px; font-weight: 700; margin-left: 2px; }
+nav a { color: var(--text2); margin-left: 22px; font-size: 15px; }
+nav a:hover { color: var(--text); }
+
+.hero {
+  position: relative; overflow: hidden; text-align: center;
+  padding: 110px 24px 90px;
+  background: radial-gradient(ellipse at 50% 0%, var(--glow) 0%, var(--bg) 60%);
+}
+.glow {
+  position: absolute; left: 50%; top: 40px; width: 420px; height: 420px; transform: translateX(-50%);
+  border-radius: 50%; border: 3px solid rgba(255, 95, 162, 0.35);
+  box-shadow: 0 0 90px rgba(255, 95, 162, 0.25); pointer-events: none;
+  animation: pulse 3.6s ease-in-out infinite;
+}
+@keyframes pulse {
+  0%, 100% { transform: translateX(-50%) scale(1); opacity: 0.55; }
+  50% { transform: translateX(-50%) scale(1.04); opacity: 0.9; }
+}
+.hero h1 { position: relative; font-size: 52px; margin-top: 18px; }
+.lead { position: relative; color: var(--text2); font-size: 19px; max-width: 640px; margin: 0 auto 28px; }
+.cta { position: relative; display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; }
+.btn {
+  display: inline-block; padding: 12px 26px; border-radius: 999px; font-weight: 700;
+  background: var(--surface2); color: var(--text); border: 1px solid var(--border);
+}
+.btn:hover { background: #262c3d; color: var(--text); }
+.btn.primary { background: linear-gradient(180deg, var(--pink-hover), var(--pink)); color: #0b0c10; border: none; }
+.btn.primary:hover { background: var(--pink-hover); color: #0b0c10; }
+.note { position: relative; color: var(--text3); font-size: 14px; margin-top: 18px; }
+
+section { padding: 72px 24px; max-width: 1120px; margin: 0 auto; }
+.features, .download, .docs { text-align: left; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 18px; margin-top: 26px; }
+.card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 22px;
+  box-shadow: 0 6px 28px rgba(0, 0, 0, 0.35); transition: transform 0.15s, border-color 0.15s;
+}
+.card:hover { transform: translateY(-3px); border-color: var(--pink-dim); }
+.card h3 { font-size: 17px; color: var(--text); }
+.card p { color: var(--text2); margin: 0; font-size: 15px; }
+
+.download { text-align: center; }
+.download p { color: var(--text2); }
+.docs ul { list-style: none; padding: 0; margin: 18px 0 0; }
+.docs li { padding: 12px 0; border-bottom: 1px solid var(--border); }
+.docs li:last-child { border-bottom: none; }
+
+.foot {
+  margin-top: 40px; padding: 30px 24px; text-align: center; color: var(--text3); font-size: 14px;
+  border-top: 1px solid var(--border); background: var(--sidebar);
+}
+.foot p { margin: 6px 0; }
+
+@media (max-width: 640px) {
+  .top { flex-direction: column; gap: 10px; }
+  nav a { margin: 0 10px; }
+  .hero h1 { font-size: 36px; }
+  .glow { width: 280px; height: 280px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .glow { animation: none; }
+  html { scroll-behavior: auto; }
+}

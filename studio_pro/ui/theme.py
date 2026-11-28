@@ -5,28 +5,36 @@ from string import Template
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette
 from PySide6.QtWidgets import QApplication
 
-# ── Поверхности: графит с мягкими переходами ─────────────────────────
-BG        = "#0b0c10"   # фон окна
-SIDEBAR   = "#101217"   # боковая панель и верхняя полоса
-SURFACE   = "#161a23"   # карточки
-SURFACE_2 = "#1c2130"   # поля ввода, логи
-SURFACE_3 = "#262c3d"   # кнопки и hover
-BORDER    = "#232939"
-BORDER_HI = "#374060"
+# ── Тема: палитра выбирается при запуске из настроек (settings.json, ключ "theme") ──
+from ..config import load_settings
+from ..core.palette import THEMES
 
-# ── Текст ─────────────────────────────────────────────────────────────
-TEXT   = "#eef1f8"
-TEXT_2 = "#a9b1c6"
-TEXT_3 = "#6d7592"
-
-# ── Акценты (в духе osu!) ─────────────────────────────────────────────
-PINK, PINK_HOVER, PINK_DIM = "#ff5fa2", "#ff7db5", "#9c3c6c"
-BLUE, BLUE_HOVER = "#5cb3ff", "#7ec3ff"
-GREEN, GREEN_HOVER = "#4ade80", "#6ee79a"
-AMBER, RED = "#fbbf24", "#f87171"
-INK = "#0b0c10"          # текст на ярких кнопках
-NAV_HOVER = "#151923"
-PLAYFIELD = "#080a0e"
+_THEME_NAME = load_settings().get("theme") or "dark"
+_PAL = THEMES.get(_THEME_NAME, THEMES["dark"])
+THEME_NAME = _THEME_NAME if _THEME_NAME in THEMES else "dark"
+BG = _PAL["BG"]
+SIDEBAR = _PAL["SIDEBAR"]
+SURFACE = _PAL["SURFACE"]
+SURFACE_2 = _PAL["SURFACE_2"]
+SURFACE_3 = _PAL["SURFACE_3"]
+BORDER = _PAL["BORDER"]
+BORDER_HI = _PAL["BORDER_HI"]
+TEXT = _PAL["TEXT"]
+TEXT_2 = _PAL["TEXT_2"]
+TEXT_3 = _PAL["TEXT_3"]
+PINK = _PAL["PINK"]
+PINK_HOVER = _PAL["PINK_HOVER"]
+PINK_DIM = _PAL["PINK_DIM"]
+BLUE = _PAL["BLUE"]
+BLUE_HOVER = _PAL["BLUE_HOVER"]
+GREEN = _PAL["GREEN"]
+GREEN_HOVER = _PAL["GREEN_HOVER"]
+AMBER = _PAL["AMBER"]
+RED = _PAL["RED"]
+INK = _PAL["INK"]
+NAV_HOVER = _PAL["NAV_HOVER"]
+PLAYFIELD = _PAL["PLAYFIELD"]
+GLOW = _PAL["GLOW"]
 
 UI_FAMILY = "Sans Serif"
 MONO_FAMILY = "Monospace"
@@ -65,10 +73,11 @@ def mono_font(size=9):
 
 
 _QSS = """
-QMainWindow#root, QWidget#page, QScrollArea { background: $BG; }
+QMainWindow#root { background: qradialgradient(cx:0.12, cy:0.0, radius:1.15, fx:0.12, fy:0.0, stop:0 $GLOW, stop:0.55 $BG, stop:1 $BG); }
+QWidget#page, QScrollArea { background: transparent; }
 QScrollArea { border: none; }
 
-QFrame#card { background: $SURFACE; border: 1px solid $BORDER; border-radius: 12px; }
+QFrame#card { background: $SURFACE; border: 1px solid $BORDER; border-radius: 18px; }
 QFrame#topbar { background: $SIDEBAR; border-bottom: 1px solid $BORDER; }
 QFrame#sidebar { background: $SIDEBAR; border-right: 1px solid $BORDER; }
 QFrame#statusbar { background: $SIDEBAR; border-top: 1px solid $BORDER; }
@@ -87,7 +96,7 @@ QPushButton {
     border-radius: 17px; padding: 8px 18px;
 }
 QPushButton:hover { background: $BORDER_HI; }
-QPushButton[variant="primary"] { background: $PINK; color: $INK; }
+QPushButton[variant="primary"] { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 $PINK_HOVER, stop:1 $PINK); color: $INK; }
 QPushButton[variant="primary"]:hover { background: $PINK_HOVER; }
 QPushButton[variant="success"] { background: $GREEN; color: $INK; }
 QPushButton[variant="success"]:hover { background: $GREEN_HOVER; }

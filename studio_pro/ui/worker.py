@@ -1,6 +1,21 @@
 # -*- coding: utf-8 -*-
 """Фоновые задачи: тяжёлая обработка идёт в QThread, UI обновляется через очередь событий Qt."""
+import time
+import weakref
+
 from PySide6.QtCore import QThread, Signal
+
+# Все живые задачи: при выходе из программы их нужно дождаться, иначе Qt роняет процесс
+_LIVE = weakref.WeakSet()
+
+
+def wait_all(timeout=5.0):
+    """Ждёт завершения всех фоновых задач. Вызывать при закрытии программы и в конце тестов."""
+    deadline = time.time() + timeout
+    for job in list(_LIVE):
+        left = max(0.0, deadline - time.time())
+        if job.isRunning():
+            job.wait(int(left * 1000))
 
 
 class Job(QThread):
@@ -21,6 +36,7 @@ class Job(QThread):
         self.on_done = None       # payload: результат fn
         self.on_fail = None       # payload: текст ошибки
         self._dispatch.connect(self._call)
+        _LIVE.add(self)
 
     def _call(self, cb, payload):
         if cb is not None:

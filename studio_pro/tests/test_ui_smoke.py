@@ -21,18 +21,10 @@ def window():
     win.close()
 
 
-@pytest.mark.parametrize("key", ["humanize", "cube", "tune", "build", "lint", "ref", "tags", "cfg"])
+@pytest.mark.parametrize("key", ["humanize", "cube", "build", "search", "lint", "ref", "tags", "rules", "plugins", "diff", "presets", "analysis", "tracks", "draw", "community"])
 def test_page_opens(window, key):
     window.switch_page(key)
-    assert window.active_page == key
-
-
-def test_cfg_preset_applies(window):
-    window.switch_page("cfg")
-    page = window.pages["cfg"]
-    page.apply({"mapper": "3", "cfg": "2.1", "temp": "0.8", "year": "2024"})
-    assert page.f_cfg.text() == "2.1"
-    assert page.f_year.text() == "2024"
+    assert window.current_key() == key
 
 
 def test_tags_requires_fields(window):
